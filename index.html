@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SentryOS — AI Surveillance Command Center</title>
+<meta name="description" content="AI-powered smart surveillance and emergency response system">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<style>
+/* ── Extra Dashboard-specific overrides ── */
+.metric-value.red  { color: var(--red); }
+.metric-value.cyan { color: var(--primary); }
+.metric-value.green{ color: var(--green); }
+.metric-value.white{ color: var(--text); }
+
+.feed-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.feed-header h3{font-family:'Outfit',sans-serif;font-size:1.1rem;font-weight:600}
+.feed-header-right{display:flex;align-items:center;gap:10px}
+
+#videoContainer{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden;border:1px solid rgba(0,229,255,.2)}
+#webcamView,#liveFeedView{width:100%;height:100%;object-fit:cover;display:block}
+#webcamView{display:none}
+
+/* Live Stream page */
+.live-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+#videoContainerLarge{position:relative;width:100%;flex:1;min-height:300px;background:#000;border-radius:12px;overflow:hidden;border:1px solid rgba(0,229,255,.2)}
+#webcamViewLarge,#liveFeedLarge{width:100%;height:100%;object-fit:cover;display:block}
+#webcamViewLarge{display:none}
+
+/* Topography canvas */
+#topoCanvas{width:100%;height:380px;display:block}
+
+/* Dispatch modal checkboxes */
+.dispatch-unit{display:flex;align-items:center;gap:10px;padding:10px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);cursor:pointer;transition:.2s}
+.dispatch-unit:hover{background:rgba(255,255,255,.08)}
+.dispatch-unit input[type=checkbox]{width:16px;height:16px;accent-color:var(--primary);cursor:pointer}
+.dispatch-unit-info{font-size:.88rem}
+.dispatch-unit-info .unit-name{font-weight:600}
+.dispatch-unit-info .unit-desc{font-size:.74rem;color:var(--muted);margin-top:2px}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ════════════════════════════════════════ SIDEBAR ════════ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo-icon"></div>
+      <h2>SentryOS</h2>
+    </div>
+
+    <nav class="nav-links">
+      <a class="nav-item active" data-page="dashboard" href="#">
+        <span>⊞</span> Dashboard
+      </a>
+      <a class="nav-item" data-page="live" href="#">
+        <span>◎</span> Live Stream
+      </a>
+      <a class="nav-item" data-page="alerts" href="#">
+        <span>⚡</span> Alerts
+        <span class="badge badge-pulse" id="alertsCount">0</span>
+      </a>
+      <a class="nav-item" data-page="vault" href="#">
+        <span>◫</span> Evidence Vault
+      </a>
+      <a class="nav-item" data-page="fir" href="#">
+        <span>☰</span> FIR Generator
+      </a>
+      <a class="nav-item" data-page="topo" href="#">
+        <span>◈</span> Topography
+      </a>
+    </nav>
+
+    <div class="system-status">
+      <div class="status-indicator" id="sysIndicator"></div>
+      <div>
+        <div class="status-title" id="sysStatusTitle">AI Backend Connected</div>
+        <div class="status-subtitle" id="sysStatusSub">YOLOv8n Road Safety active</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ══════════════════════════════════════ MAIN CONTENT ═════ -->
+  <div class="main-content">
+
+    <!-- Top Header -->
+    <header class="top-header">
+      <div class="search-bar">
+        <span class="search-icon">🔍</span>
+        <input type="text" id="globalSearch" placeholder="Search incidents, alerts, FIRs…">
+      </div>
+      <div class="header-right">
+        <div class="live-dot"></div>
+        <div class="live-clock" id="liveClock">00:00:00</div>
+        <div class="user-profile">
+          <div class="user-info">
+            <span class="role">Senior Officer</span>
+            <span class="name">Command Unit</span>
+          </div>
+          <div class="avatar"></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ══════════════════════════════════ PAGE: DASHBOARD ═══ -->
+    <section class="page active" id="page-dashboard">
+
+      <!-- Metric Cards -->
+      <div class="metrics-grid">
+        <div class="glass-panel metric-card">
+          <div class="metric-header">Total Incidents</div>
+          <div class="metric-value white" id="m-total">0</div>
+        </div>
+        <div class="glass-panel metric-card">
+          <div class="metric-header">High Severity</div>
+          <div class="metric-value red" id="m-high">0</div>
+        </div>
+        <div class="glass-panel metric-card">
+          <div class="metric-header">Total Alerts</div>
+          <div class="metric-value white" id="m-alerts">0</div>
+        </div>
+        <div class="glass-panel metric-card alert-card">
+          <div class="metric-header">Resolved</div>
+          <div class="metric-value green" id="m-resolved">0</div>
+        </div>
+      </div>
+
+      <!-- Main Layout: Feed + Right Panel -->
+      <div class="main-layout-grid">
+
+        <!-- Camera Feed Section -->
+        <div class="camera-feed-section glass-panel">
+          <div class="feed-header">
+            <h3>Live Incident Intercept</h3>
+            <div class="feed-header-right">
+              <span class="node-id" id="feedNodeLabel">EDGE NODE: LAPTOP-CAM</span>
+              <span class="live-tag" id="liveTagMain">OFFLINE</span>
+            </div>
+          </div>
+
+          <!-- Video Container -->
+          <div id="videoContainer">
+            <img id="liveFeedView" class="feed-image" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="feed">
+            <video id="webcamView" autoplay muted playsinline></video>
+            <!-- HUD corners -->
+            <div class="hud-overlay">
+              <div class="hud-corner tl"></div><div class="hud-corner tr"></div>
+              <div class="hud-corner bl"></div><div class="hud-corner br"></div>
+              <div class="hud-center-text" id="synthHud">INITIALIZING SENSOR ARRAY…</div>
+            </div>
+          </div>
+
+          <!-- AI Assessment -->
+          <div class="ai-assessment">
+            <h4>Multi-Modal Corroboration Engine</h4>
+            <div class="assessment-pills" id="detectionPills">
+              <span class="pill neutral">No detections yet…</span>
+            </div>
+            <div class="assessment-desc" id="assessmentDesc">Camera not yet started. Click <strong>Live Stream</strong> to begin edge-AI detection.</div>
+            <div class="action-buttons">
+              <button class="btn btn-primary" id="btnDispatch" onclick="dispatchEmergency()">Dispatch Police &amp; EMS</button>
+              <button class="btn btn-secondary" onclick="navigate('fir')">Generate FIR Draft</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Panel Stack -->
+        <div class="right-panel-stack">
+          <!-- FIR Panel -->
+          <div class="glass-panel fir-panel">
+            <div class="section-header">
+              <h4>Auto-Generated FIR</h4>
+              <button class="btn-icon" title="Copy" onclick="copyFIR()">⎘</button>
+            </div>
+            <div class="fir-code" id="firCode">No incident detected yet.
+Activate the live feed and an FIR will
+auto-generate when AI locks an anomaly.</div>
+          </div>
+
+          <!-- Recent Alerts -->
+          <div class="glass-panel alert-log">
+            <div class="section-header"><h4>Recent Alerts</h4></div>
+            <ul class="alert-list" id="alertListDash"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════════════════════════════ PAGE: LIVE STREAM ═ -->
+    <section class="page" id="page-live">
+      <div class="live-header">
+        <h2 style="font-family:'Outfit',sans-serif;font-size:1.45rem;font-weight:700">Live Intelligence Feed</h2>
+        <div style="display:flex;gap:10px">
+          <button class="btn btn-primary" onclick="startCamera()">▶ Start Camera</button>
+          <button class="btn btn-secondary" onclick="stopCamera()">⏹ Stop</button>
+        </div>
+      </div>
+
+      <div class="live-page-grid" style="flex:1;min-height:0">
+        <div class="live-feed-large glass-panel" style="display:flex;flex-direction:column;gap:12px">
+          <div id="videoContainerLarge" style="flex:1;min-height:280px">
+            <img id="liveFeedLarge" style="width:100%;height:100%;object-fit:cover;display:block" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="live">
+            <video id="webcamViewLarge" autoplay muted playsinline style="width:100%;height:100%;object-fit:cover;display:none"></video>
+            <div class="detection-count">
+              <span class="live-dot"></span>
+              <span id="detCountNum">0</span> objects detected
+            </div>
+          </div>
+          <div style="display:flex;gap:14px;font-size:.82rem;color:var(--muted);padding:4px 0">
+            <span>FPS: <strong style="color:var(--primary)" id="fpsDisplay">—</strong></span>
+            <span>Encode: <strong style="color:var(--primary)" id="latencyDisplay">—</strong></span>
+            <span>Model: <strong style="color:var(--primary)">YOLOv8n</strong></span>
+          </div>
+        </div>
+
+        <div class="live-side-stack glass-panel" style="overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:16px">
+          <h4 style="font-family:'Outfit',sans-serif">Node Health</h4>
+          <div>
+            <div class="health-item"><span>AI Model</span><span class="health-val">YOLOv8n</span></div>
+            <div class="health-item"><span>Detection Conf.</span><span class="health-val">0.40</span></div>
+            <div class="health-item"><span>Resolution</span><span class="health-val">320×240</span></div>
+            <div class="health-item"><span>Dark Zone</span><span class="health-val" id="hud-dark">OFF</span></div>
+            <div class="health-item"><span>Audio AI</span><span class="health-val" id="hud-audio">ON</span></div>
+            <div class="health-item"><span>Edge Mode</span><span class="health-val" id="hud-edge">OFF</span></div>
+          </div>
+          <h4 style="font-family:'Outfit',sans-serif;margin-top:6px">Detection Log</h4>
+          <ul class="alert-list" id="liveDetectionLog" style="max-height:260px;overflow-y:auto"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════════════════════════════ PAGE: ALERTS ══════ -->
+    <section class="page" id="page-alerts">
+      <div class="section-title-row" style="display:flex;align-items:center;justify-content:space-between">
+        <h2 style="font-family:'Outfit',sans-serif;font-size:1.45rem;font-weight:700">Alert Log</h2>
+        <button class="btn btn-secondary" onclick="loadAlerts()">↻ Refresh</button>
+      </div>
+      <div class="glass-panel table-panel">
+        <table class="data-table">
+          <thead><tr>
+            <th>Timestamp</th><th>Node</th><th>Message</th><th>Severity</th><th>Incident ID</th>
+          </tr></thead>
+          <tbody id="alertsTableBody"><tr><td colspan="5" style="text-align:center;color:var(--muted);padding:32px">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ══════════════════════════════════ PAGE: VAULT ═══════ -->
+    <section class="page" id="page-vault">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <h2 style="font-family:'Outfit',sans-serif;font-size:1.45rem;font-weight:700">Evidence Vault</h2>
+        <div style="display:flex;gap:10px;align-items:center">
+          <select class="filter-select" id="vaultSeverityFilter" onchange="loadVault()">
+            <option value="">All Severities</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+          </select>
+          <button class="btn btn-secondary" onclick="loadVault()">↻ Refresh</button>
+        </div>
+      </div>
+      <div class="vault-grid" id="vaultGrid">
+        <p style="color:var(--muted);padding:20px">Loading vault…</p>
+      </div>
+    </section>
+
+    <!-- ══════════════════════════════════ PAGE: FIR ═════════ -->
+    <section class="page" id="page-fir">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <h2 style="font-family:'Outfit',sans-serif;font-size:1.45rem;font-weight:700">FIR Generator</h2>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-secondary" onclick="copyFIR()">⎘ Copy</button>
+          <button class="btn btn-secondary" onclick="downloadFIR()">⬇ Download</button>
+        </div>
+      </div>
+      <div class="fir-page-grid">
+        <div class="glass-panel" style="display:flex;flex-direction:column;gap:12px;overflow:hidden">
+          <h4 style="font-family:'Outfit',sans-serif">Incidents</h4>
+          <ul class="incident-list" id="firIncidentList" style="flex:1;overflow-y:auto"></ul>
+        </div>
+        <div class="glass-panel fir-editor">
+          <h4 style="font-family:'Outfit',sans-serif">FIR Document</h4>
+          <textarea class="fir-textarea" id="firEditorArea" readonly
+            placeholder="Select an incident on the left to load the auto-generated FIR…"></textarea>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-primary" onclick="dispatchEmergency()">🚨 Dispatch Units</button>
+            <button class="btn btn-secondary" onclick="downloadFIR()">⬇ Download .txt</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════════════════════════════ PAGE: TOPOGRAPHY ═ -->
+    <section class="page" id="page-topo">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <h2 style="font-family:'Outfit',sans-serif;font-size:1.45rem;font-weight:700">Zone Topography</h2>
+        <div class="topo-legend">
+          <span><span class="dot red"></span>High Threat</span>
+          <span><span class="dot amber"></span>Medium</span>
+          <span><span class="dot cyan"></span>Camera Node</span>
+        </div>
+      </div>
+      <div class="glass-panel topo-container">
+        <canvas id="topoCanvas"></canvas>
+      </div>
+    </section>
+
+  </div><!-- .main-content -->
+</div><!-- #app -->
+
+<!-- ═══════════════════════════════════ DISPATCH MODAL ══════ -->
+<div class="modal-overlay" id="dispatchModal">
+  <div class="glass-panel modal">
+    <h3>🚨 Emergency Dispatch</h3>
+    <p style="color:var(--muted);font-size:.88rem">
+      Incident: <strong id="modalIncidentId" style="color:var(--primary)">—</strong>
+    </p>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <label class="dispatch-unit">
+        <input type="checkbox" id="dispPolice" checked>
+        <div class="dispatch-unit-info">
+          <div class="unit-name">🚔 Police</div>
+          <div class="unit-desc">Nearest patrol unit dispatch</div>
+        </div>
+      </label>
+      <label class="dispatch-unit">
+        <input type="checkbox" id="dispAmb">
+        <div class="dispatch-unit-info">
+          <div class="unit-name">🚑 Ambulance / EMS</div>
+          <div class="unit-desc">Emergency medical services</div>
+        </div>
+      </label>
+      <label class="dispatch-unit">
+        <input type="checkbox" id="dispWomen">
+        <div class="dispatch-unit-info">
+          <div class="unit-name">🆘 Women Helpline</div>
+          <div class="unit-desc">1091 rapid response team</div>
+        </div>
+      </label>
+      <label class="dispatch-unit">
+        <input type="checkbox" id="dispFire">
+        <div class="dispatch-unit-info">
+          <div class="unit-name">🚒 Fire Brigade</div>
+          <div class="unit-desc">Fire &amp; rescue services</div>
+        </div>
+      </label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-primary" onclick="confirmDispatch()" style="flex:1">Confirm Dispatch</button>
+      <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════ INCIDENT MODAL ══════ -->
+<div class="modal-overlay" id="incidentModal">
+  <div class="glass-panel modal modal-wide">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h3 id="incidentModalTitle">Incident Details</h3>
+      <button class="btn-icon" onclick="closeModal()">✕</button>
+    </div>
+    <div class="incident-detail-grid">
+      <div>
+        <img id="incidentModalImg" class="incident-modal-img" src="" alt="Evidence Frame">
+      </div>
+      <div>
+        <pre id="incidentModalFIR" style="font-family:monospace;font-size:.78rem;color:var(--primary);white-space:pre-wrap;max-height:300px;overflow-y:auto"></pre>
+      </div>
+    </div>
+    <div class="modal-actions" style="margin-top:12px">
+      <button class="btn btn-primary" onclick="dispatchFromModal()">🚨 Dispatch</button>
+      <button class="btn btn-secondary" onclick="resolveFromModal()">✅ Mark Resolved</button>
+      <button class="btn btn-danger" onclick="deleteFromModal()">🗑 Delete</button>
+      <button class="btn btn-secondary" onclick="closeModal()" style="margin-left:auto">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Hidden capture canvas -->
+<canvas id="captureCanvas" style="display:none"></canvas>
+
+<script>
+// ── Topography canvas renderer ──────────────────────────────
+const NODES = [
+  {id:'NODE-001',name:'Main St North',lat:28.633,lng:77.219,type:'optical'},
+  {id:'NODE-002',name:'Highway Alpha',lat:28.459,lng:77.026,type:'optical'},
+  {id:'NODE-003',name:'Central Park',lat:28.627,lng:77.219,type:'thermal'},
+  {id:'NODE-004',name:'Railway Plaza',lat:28.641,lng:77.221,type:'thermal'},
+  {id:'NODE-005',name:'Market East',lat:28.567,lng:77.243,type:'optical'},
+];
+
+function drawTopo() {
+  const canvas = document.getElementById('topoCanvas');
+  if (!canvas) return;
+  const W = canvas.offsetWidth, H = 380;
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  // Background
+  ctx.fillStyle = '#050810'; ctx.fillRect(0, 0, W, H);
+
+  // Grid
+  ctx.strokeStyle = 'rgba(0,229,255,0.06)'; ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+  // Roads
+  ctx.strokeStyle = 'rgba(0,229,255,0.12)'; ctx.lineWidth = 2;
+  [[0,H*.4,W,H*.4],[0,H*.65,W,H*.65],[W*.35,0,W*.35,H],[W*.7,0,W*.7,H]].forEach(([x1,y1,x2,y2])=>{
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  });
+
+  // Project lat/lng to canvas
+  const lats = NODES.map(n=>n.lat), lngs = NODES.map(n=>n.lng);
+  const minLat=Math.min(...lats)-.02, maxLat=Math.max(...lats)+.02;
+  const minLng=Math.min(...lngs)-.02, maxLng=Math.max(...lngs)+.02;
+  const project = (lat,lng)=>({
+    x: ((lng-minLng)/(maxLng-minLng))*(W-60)+30,
+    y: H - ((lat-minLat)/(maxLat-minLat))*(H-60)+30
+  });
+
+  // Draw connections
+  ctx.strokeStyle = 'rgba(0,229,255,0.08)'; ctx.lineWidth = 1;
+  NODES.forEach((a,i)=> NODES.slice(i+1).forEach(b=>{
+    const pa=project(a.lat,a.lng), pb=project(b.lat,b.lng);
+    ctx.beginPath(); ctx.moveTo(pa.x,pa.y); ctx.lineTo(pb.x,pb.y); ctx.stroke();
+  }));
+
+  // Draw incident zones (simulated)
+  const zones = [{lat:28.633,lng:77.219,r:45,sev:'high'},{lat:28.567,lng:77.243,r:30,sev:'medium'}];
+  zones.forEach(z=>{
+    const p=project(z.lat,z.lng);
+    const grad=ctx.createRadialGradient(p.x,p.y,2,p.x,p.y,z.r);
+    const c=z.sev==='high'?'255,42,85':'255,176,32';
+    grad.addColorStop(0,`rgba(${c},0.25)`);
+    grad.addColorStop(1,`rgba(${c},0)`);
+    ctx.fillStyle=grad; ctx.beginPath(); ctx.arc(p.x,p.y,z.r,0,Math.PI*2); ctx.fill();
+  });
+
+  // Draw nodes
+  NODES.forEach(n=>{
+    const p=project(n.lat,n.lng);
+    const isActive=n.id==='NODE-001';
+    const c=n.type==='thermal'?'255,176,32':'0,229,255';
+    // Pulse ring
+    ctx.strokeStyle=`rgba(${c},0.3)`; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.arc(p.x,p.y,18,0,Math.PI*2); ctx.stroke();
+    // Node dot
+    ctx.fillStyle=`rgba(${c},0.9)`;
+    ctx.beginPath(); ctx.arc(p.x,p.y,isActive?8:6,0,Math.PI*2); ctx.fill();
+    // Glow
+    const glow=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,20);
+    glow.addColorStop(0,`rgba(${c},0.3)`); glow.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=glow; ctx.beginPath(); ctx.arc(p.x,p.y,20,0,Math.PI*2); ctx.fill();
+    // Label
+    ctx.fillStyle=`rgba(${c},0.9)`; ctx.font='bold 10px Inter,sans-serif';
+    ctx.fillText(n.id,p.x+12,p.y-4);
+    ctx.fillStyle='rgba(255,255,255,0.5)'; ctx.font='9px Inter,sans-serif';
+    ctx.fillText(n.name,p.x+12,p.y+8);
+  });
+}
+setTimeout(drawTopo, 200);
+window.addEventListener('resize', drawTopo);
+document.querySelector('[data-page="topo"]').addEventListener('click',()=>setTimeout(drawTopo,50));
+</script>
+
+<script src="app.js"></script>
+</body>
+</html>
